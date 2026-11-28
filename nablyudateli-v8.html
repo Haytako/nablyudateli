@@ -1232,23 +1232,30 @@ function pickDoors(){ // v8.6: Rooms and Mazes — сетка 65×65 ячеек 
       if(nx2>0&&nx2<N-1&&nz2>0&&nz2<N-1&&g[nz2*N+nx2]===0){starts.push([xx,zz]);break}
     }
   }
+  // v9.9: рост из КАЖДОЙ жизнеспособной стартовой ячейки. Раньше дерево росло из одной точки:
+  // если комнаты + край карты запирали «карман» нечётной решётки, дерево умирало в кармане,
+  // остальная карта оставалась сплошной стеной, а запертые комнаты не получали коннекторов
+  // → «комната без выхода».
   const act=[];
-  if(starts.length){
-    const s0=starts[(rnd()*starts.length)|0];
+  while(starts.length){
+    const si=(rnd()*starts.length)|0;
+    const s0=starts[si];
+    starts.splice(si,1);
+    if(g[s0[1]*N+s0[0]]!==1)continue; // уже вырезан предыдущим ростом
     g[s0[1]*N+s0[0]]=0;act.push(s0);
-  }
-  while(act.length){
-    const idx=rnd()<0.75?act.length-1:(rnd()*act.length)|0;
-    const [cx,cz]=act[idx];
-    const dirs=[[2,0],[-2,0],[0,2],[0,-2]].sort(()=>rnd()-0.5);
-    let made=false;
-    for(const [dx,dz] of dirs){
-      const nx2=cx+dx,nz2=cz+dz;
-      if(nx2<1||nz2<1||nx2>N-2||nz2>N-2||g[nz2*N+nx2]!==1)continue;
-      g[(cz+dz/2)*N+cx+dx/2]=0;g[nz2*N+nx2]=0;
-      act.push([nx2,nz2]);made=true;break;
+    while(act.length){
+      const idx=rnd()<0.75?act.length-1:(rnd()*act.length)|0;
+      const [cx,cz]=act[idx];
+      const dirs=[[2,0],[-2,0],[0,2],[0,-2]].sort(()=>rnd()-0.5);
+      let made=false;
+      for(const [dx,dz] of dirs){
+        const nx2=cx+dx,nz2=cz+dz;
+        if(nx2<1||nz2<1||nx2>N-2||nz2>N-2||g[nz2*N+nx2]!==1)continue;
+        g[(cz+dz/2)*N+cx+dx/2]=0;g[nz2*N+nx2]=0;
+        act.push([nx2,nz2]);made=true;break;
+      }
+      if(!made)act.splice(idx,1);
     }
-    if(!made)act.splice(idx,1);
   }
   // ---- шаг 3: коннекторы — остовное дерево регионов + 20% петель ----
   const reg=new Int16Array(N*N).fill(-1);
@@ -1257,8 +1264,10 @@ function pickDoors(){ // v8.6: Rooms and Mazes — сетка 65×65 ячеек 
     const q=[i];reg[i]=rc;
     while(q.length){const c=q.pop();const cx2=c%N,cz2=(c/N)|0;
       for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
-        const n2=(cz2+dz)*N+cx2+dx;
-        if(n2>=0&&n2<N*N&&g[n2]===0&&reg[n2]<0){reg[n2]=rc;q.push(n2)}}}
+        const nx3=cx2+dx,nz3=cz2+dz; // v9.9: проверка границ по каждой оси — индекс не заворачивает через край карты
+        if(nx3<0||nz3<0||nx3>=N||nz3>=N)continue;
+        const n2=nz3*N+nx3;
+        if(g[n2]===0&&reg[n2]<0){reg[n2]=rc;q.push(n2)}}}
     rc++;
   }
   const conns=[];
@@ -1267,15 +1276,19 @@ function pickDoors(){ // v8.6: Rooms and Mazes — сетка 65×65 ячеек 
     if(g[c]!==1)continue;
     const rs=new Set();
     for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]]){
-      const n2=(cz2+dz)*N+cx2+dx;
-      if(n2>=0&&n2<N*N&&g[n2]===0)rs.add(reg[n2]);
+      const nx3=cx2+dx,nz3=cz2+dz; // v9.9: проверка границ по каждой оси
+      if(nx3<0||nz3<0||nx3>=N||nz3>=N)continue;
+      const n2=nz3*N+nx3;
+      if(g[n2]===0)rs.add(reg[n2]);
     }
     if(rs.size>=2)conns.push({c,rs:[...rs]});
   }
   const uf={};const find=a=>{while(uf[a]!==undefined&&uf[a]!==a)a=uf[a];return a};
   for(const cn of conns){
-    const rA=find(cn.rs[0]),rB=find(cn.rs[1]);
-    if(rA!==rB){g[cn.c]=0;uf[rA]=rB} // остов — 100% проходимость
+    for(let i=0;i<cn.rs.length;i++)for(let j=i+1;j<cn.rs.length;j++){
+      const rA=find(cn.rs[i]),rB=find(cn.rs[j]);
+      if(rA!==rB){g[cn.c]=0;uf[rA]=rB} // v9.9: слияние ВСЕХ пар регионов коннектора — 3+ региона на одной стене больше не теряются
+    }
   }
   const pool=conns.filter(cn=>g[cn.c]===1);
   const nLoop=Math.floor(pool.length*0.20); // +20% случайных петель
@@ -1308,6 +1321,58 @@ function pickDoors(){ // v8.6: Rooms and Mazes — сетка 65×65 ячеек 
   }
   if(!spawn){spawn=[N>>1,N>>1];g[spawn[1]*N+spawn[0]]=0}
   SPAWN.gx=spawn[0];SPAWN.gz=spawn[1];
+  // ---- v9.9.1 страховка связности (фикс «комната без выхода») ----
+  // Причина: удаление тупиков (75%, 2 проходки) могло зарастить единственный проём остова:
+  // проём комнаты имел 2 открытых соседа в 1-й проходке, коридорный сосед затупиковался,
+  // во 2-й проходке сам проём стал тупиком и зарос → комната заперта.
+  // Гарантия: всё, что недостижимо от спавна, пробиваем ближайшим коннектором.
+  {
+    const D4C=[[1,0],[-1,0],[0,1],[0,-1]];
+    const walk=new Uint8Array(N*N);
+    const floodW=()=>{
+      walk.fill(0);
+      const fq=[SPAWN.gz*N+SPAWN.gx];walk[fq[0]]=1;
+      while(fq.length){const c=fq.pop();const cx=c%N,cz=(c/N)|0;
+        for(const [dx,dz] of D4C){const nx=cx+dx,nz=cz+dz;
+          if(nx<0||nz<0||nx>=N||nz>=N)continue;
+          const n=nz*N+nx;
+          if(!walk[n]&&g[n]!==1){walk[n]=1;fq.push(n)}}}
+    };
+    floodW();
+    for(let guard=0;guard<2000;guard++){
+      const need=[];
+      for(let i=0;i<N*N;i++)if(g[i]!==1&&!walk[i])need.push(i);
+      if(!need.length)break;
+      const bx=need[0]%N,bz=(need[0]/N)|0;
+      let best=-1,bestScore=-1e9;
+      for(let cz=1;cz<N-1;cz++)for(let cx=1;cx<N-1;cx++){
+        const c=cz*N+cx;
+        if(g[c]!==1)continue;
+        let hasU=false,hasR=false,regs=0;const seen={};
+        for(const [dx,dz] of D4C){const nx=cx+dx,nz=cz+dz;
+          if(nx<0||nz<0||nx>=N||nz>=N)continue;
+          const n=nz*N+nx;
+          if(g[n]===1)continue;
+          if(walk[n])hasR=true;else hasU=true;
+          const rn=reg[n];
+          if(rn>=0&&!seen[rn]){seen[rn]=1;regs++}
+        }
+        if(hasU&&hasR){
+          const score=(regs>=2?1000:0)-(Math.abs(cx-bx)+Math.abs(cz-bz));
+          if(score>bestScore){bestScore=score;best=c}
+        }
+      }
+      if(best>=0)g[best]=0;
+      else{ // фолбэк: прямой туннель от недостижимой ячейки к спавну
+        let x=bx,z=bz;
+        while(x!==SPAWN.gx||z!==SPAWN.gz){
+          if(x!==SPAWN.gx)x+=Math.sign(SPAWN.gx-x);else z+=Math.sign(SPAWN.gz-z);
+          const n=z*N+x;if(g[n]===1)g[n]=0;
+        }
+      }
+      floodW();
+    }
+  }
   G.MAZE={N,g:g,ox:0,oz:0,rooms:rooms};
   // ---- двери этажа: down/back/deep на открытых ячейках подальше друг от друга ----
   DOORS=[];DARKZ=[];
@@ -1784,6 +1849,7 @@ float hsh(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+34.56);return fract(
 void main(){
   vec4 tx=texture(uTex,vUV);
   int m=int(vMat+0.5);
+  float fd=length(vP-uCam); // v9.9: дистанция считается до ветки материалов (нужна затуханию ламп)
   vec3 alb;
   if(m>=8){if(tx.a<0.45)discard;alb=tx.rgb*vec3(0.9,0.8,0.7);}
   else alb=tx.rgb*uTint;
@@ -1793,7 +1859,8 @@ void main(){
     else{
       float fl=1.0;
       if(vSeed>0.93){float s=hsh(vec2(floor(uTime*22.0),vSeed*91.0));fl=s>0.35?1.0:0.10;}
-      col=tx.rgb*(2.6*fl*uLMul);
+      float lf=1.0-smoothstep(12.0,26.0,fd); // v9.9: эмиссия панели растворяется с дистанцией (добивание мерцания потолка)
+      col=tx.rgb*(2.6*fl*uLMul*lf+uAmb*0.62*(1.0-lf)); // дальняя панель == яркость потолка при ambient → без контраста и мерцания
     }
   }else if(m==5||m==13||m==14||m==15){
     col=tx.rgb*(2.8+(m==14?0.4:0.0)); // v7: знаки дверей ярче — видно дальше в тумане
@@ -1821,7 +1888,6 @@ void main(){
     }
     col=col/(col+0.55);
   }
-  float fd=length(vP-uCam);
   float fg=1.0-exp(-uFogDen*uFogDen*fd*fd);
   float lum=max(max(col.r,col.g),col.b);
   fg*=1.0-0.5*smoothstep(0.7,1.8,lum); // v7 «Маяк»: яркое пробивает туман, как в жизни
@@ -1965,17 +2031,26 @@ function resizeGL(){
   fbDepth=gl.createRenderbuffer();gl.bindRenderbuffer(gl.RENDERBUFFER,fbDepth);
   gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT24,LW,LH); // v9.8: 16-бит давал ~27 см ошибки на 30 м
   gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,fbDepth);
-  // v9.7: MSAA 4x — сглаживание тонких структур (панели ламп с ребра, стыки чанков)
+  // v9.9: MSAA 8x (авто-фоллбэк на 4x, если GPU не поддерживает) — добиваем алиасинг тонких структур
   if(fboMS){gl.deleteFramebuffer(fboMS);gl.deleteRenderbuffer(rbC);gl.deleteRenderbuffer(rbD)}
   useMSAA=false;
+  let msN=4;
+  try{const sp=gl.getInternalformatParameter(gl.RENDERBUFFER,gl.RGBA8,gl.SAMPLES);if(sp&&sp.length)msN=Math.min(8,sp[0]|0)}catch(e){}
   fboMS=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fboMS);
   rbC=gl.createRenderbuffer();gl.bindRenderbuffer(gl.RENDERBUFFER,rbC);
-  gl.renderbufferStorageMultisample(gl.RENDERBUFFER,4,gl.RGBA8,LW,LH);
+  gl.renderbufferStorageMultisample(gl.RENDERBUFFER,msN,gl.RGBA8,LW,LH);
   gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.RENDERBUFFER,rbC);
   rbD=gl.createRenderbuffer();gl.bindRenderbuffer(gl.RENDERBUFFER,rbD);
-  gl.renderbufferStorageMultisample(gl.RENDERBUFFER,4,gl.DEPTH_COMPONENT24,LW,LH);
+  gl.renderbufferStorageMultisample(gl.RENDERBUFFER,msN,gl.DEPTH_COMPONENT24,LW,LH);
   gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,rbD);
   useMSAA=gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE;
+  if(!useMSAA&&msN>4){ // 8x не собрался — откат на 4x: вложения живы, пересоздаём только хранилища
+    gl.bindRenderbuffer(gl.RENDERBUFFER,rbC);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER,4,gl.RGBA8,LW,LH);
+    gl.bindRenderbuffer(gl.RENDERBUFFER,rbD);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER,4,gl.DEPTH_COMPONENT24,LW,LH);
+    useMSAA=gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE;
+  }
   gl.bindFramebuffer(gl.FRAMEBUFFER,null);
 }
 const MProj=new Float32Array(16),MView=new Float32Array(16),MVP=new Float32Array(16);
@@ -2079,7 +2154,7 @@ function renderScene(){
   gl.activeTexture(gl.TEXTURE0);gl.bindTexture(gl.TEXTURE_2D,fbTex);
   gl.uniform1i(progPO.u('uTex'),0);
   gl.uniform1f(progPO.u('uTime'),G.t);
-  gl.uniform1f(progPO.u('uGrain'),0.055);
+  gl.uniform1f(progPO.u('uGrain'),0.03); // v9.9: снижено с 0.055 — зерно меняется каждый кадр и читалось как мерцание на потолке
   gl.uniform1f(progPO.u('uVig'),0.42);
   gl.uniform1f(progPO.u('uCA'),0.0016);
   gl.uniform1f(progPO.u('uBarrel'),0.06);
