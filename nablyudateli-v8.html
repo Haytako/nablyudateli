@@ -1545,8 +1545,8 @@ function genChunk(cx,cz){
   // v9.4: соседние заглушки разведены по чётности чанка (разница 4 мм) —
   // иначе они копланарны в зоне перекрытия и мерцают (z-fighting)
   const par=(cx+cz)&1;
-  emitBox(arr,x0*CELL-0.03,0.118-par*0.004,z0*CELL-0.03,(x0+CHN)*CELL+0.03,0.12,(z0+CHN)*CELL+0.03,fmat,0,0);
-  emitBox(arr,x0*CELL-0.03,CEIL+0.002+par*0.004,z0*CELL-0.03,(x0+CHN)*CELL+0.03,CEIL+0.12,(z0+CHN)*CELL+0.03,MAT_CEIL,0,0);
+  emitBox(arr,x0*CELL-0.03,0.11-par*0.004,z0*CELL-0.03,(x0+CHN)*CELL+0.03,0.12,(z0+CHN)*CELL+0.03,fmat,0,0);
+  emitBox(arr,x0*CELL-0.03,CEIL+0.01+par*0.004,z0*CELL-0.03,(x0+CHN)*CELL+0.03,CEIL+0.12,(z0+CHN)*CELL+0.03,MAT_CEIL,0,0);
   // edges (v8.6): стены по лабиринту — между полом и сплошной массой
   for(let i=0;i<CHN;i++)for(let j=0;j<CHN;j++){
     const gx=x0+i, gz=z0+j;
@@ -1721,6 +1721,12 @@ function lightFlicker(L){
 const canvas=document.getElementById('gl');
 const gl=canvas.getContext('webgl2',{antialias:false,alpha:false});
 if(!gl){document.getElementById('nogl').style.display='flex';throw new Error('no webgl2')}
+// v9.5: сброс WebGL-контекста (зависание при подходе к лампе) — авто-перезагрузка
+canvas.addEventListener('webglcontextlost',e=>{e.preventDefault();
+  try{localStorage.setItem('nb_err','webgl context lost @'+G.depth+'/'+(G.t|0))}catch(_){}
+  setTimeout(()=>location.reload(),1200)});
+canvas.addEventListener('webglcontextrestored',()=>location.reload());
+addEventListener('error',e=>{try{localStorage.setItem('nb_err',(e.message||'err')+' @'+String(e.filename||'').slice(-40)+':'+e.lineno)}catch(_){}});
 // v9.0: GLB-мебель — программа + модели
 const GLB={prog:null,u:null,inst:{},models:{}};
 try{
