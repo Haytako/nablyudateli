@@ -1963,7 +1963,7 @@ function resizeGL(){
   gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
   gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,fbTex,0);
   fbDepth=gl.createRenderbuffer();gl.bindRenderbuffer(gl.RENDERBUFFER,fbDepth);
-  gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT16,LW,LH);
+  gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT24,LW,LH); // v9.8: 16-бит давал ~27 см ошибки на 30 м
   gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,fbDepth);
   // v9.7: MSAA 4x — сглаживание тонких структур (панели ламп с ребра, стыки чанков)
   if(fboMS){gl.deleteFramebuffer(fboMS);gl.deleteRenderbuffer(rbC);gl.deleteRenderbuffer(rbD)}
@@ -1981,7 +1981,7 @@ function resizeGL(){
 const MProj=new Float32Array(16),MView=new Float32Array(16),MVP=new Float32Array(16);
 function renderScene(){
   const asp=LW/LH;
-  m4persp(MProj,1.16,asp,0.05,60);
+  m4persp(MProj,1.16,asp,0.05,42); // v9.8: дальний план 42 м (за 35 м туман 99% — мерцающая зона скрыта)
   m4view(MView,P.x,P.y,P.z,P.yaw,P.pitch);
   m4mul(MVP,MProj,MView);
   gl.bindFramebuffer(gl.FRAMEBUFFER,useMSAA?fboMS:fbo);
