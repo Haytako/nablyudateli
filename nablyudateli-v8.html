@@ -1474,6 +1474,7 @@ function pillarAt(cx,cz){ // free-standing column near corner point (cx*CELL, cz
   if(onStreet)return h2(cx,cz,41)<0.45;
   return h2(cx,cz,42)<palette().pp}
 function lampAt(gx,gz){ // 0 — нет лампы, 2 — горит, 3 — мёртвая панель
+  if(G.KILLED&&G.KILLED.has(gx+','+gz))return 3; // v9.6: погасшая навсегда
   if(gx===SPAWN.gx&&gz===SPAWN.gz)return 2;
   if(nearSpawnOpen(gx,gz)&&h2(gx,gz,51)>0.3)return 2;
   const px=(gx+0.5)*CELL,pz=(gz+0.5)*CELL;
@@ -1585,10 +1586,12 @@ function genChunk(cx,cz){
     if(lm){
       const alongX=h2(gx,gz,54)<0.5;
       const px=(gx+0.5)*CELL, pz=(gz+0.5)*CELL, y=CEIL-0.03;
-      const seed=lm===3?0.99:h2(gx,gz,55);
-      if(alongX)emitQuad(arr,'y-',px,y,pz,1.0,0.02,0.5,MAT_LAMP,seed);
-      else emitQuad(arr,'y-',px,y,pz,0.5,0.02,1.0,MAT_LAMP,seed);
-      if(lm!==3)lights.push({x:px,y:CEIL-0.2,z:pz,r:9.5,seed,faulty:seed>0.93});
+      const seed=h2(gx,gz,55);
+      const dead=lm===3||seed>0.93; // v9.6: мерцающих ламп нет — нерабочие выключены
+      const lmat=dead?MAT_DARK:MAT_LAMP;
+      if(alongX)emitQuad(arr,'y-',px,y,pz,1.0,0.02,0.5,lmat,seed);
+      else emitQuad(arr,'y-',px,y,pz,0.5,0.02,1.0,lmat,seed);
+      if(lm!==3&&!dead)lights.push({x:px,y:CEIL-0.2,z:pz,r:9.5,seed});
     }
     // вода (мелкие затопленные секции)
     if(pal0.water&&waterAt(gx,gz)){
@@ -2822,10 +2825,16 @@ EV.lights={start(e){
   logEv('lights');
 },upd(e,dt){
   if(e.t>e.dur){DIR.lightTarget=1;
-    if(e.dead){ // kill one nearby lamp permanently
+    if(e.dead){ // v9.6: лампа гаснет навсегда — панель темнеет (чанк перестраивается)
       const pcx=Math.floor(P.x/CHW),pcz=Math.floor(P.z/CHW);
       const ch=chunks.get(chunkKey(pcx,pcz));
-      if(ch&&ch.lights.length){const L=ch.lights[0];L.faulty=true;L.seed=0.99}
+      if(ch&&ch.lights.length){
+        const L=ch.lights[0];
+        const gx=Math.floor(L.x/CELL),gz=Math.floor(L.z/CELL);
+        if(!G.KILLED)G.KILLED=new Set();
+        G.KILLED.add(gx+','+gz);
+        chunks.delete(chunkKey(Math.floor(gx/CHN),Math.floor(gz/CHN)));
+      }
     }
     DIR.ev=null;DIR.calm=10+Math.random()*10;DIR.last='lights';
   }
