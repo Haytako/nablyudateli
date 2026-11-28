@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>НАБЛЮДАТЕЛИ</title><!-- НАБЛЮДАТЕЛИ v7 «Маяк» -->
+<title>НАБЛЮДАТЕЛИ</title><!-- НАБЛЮДАТЕЛИ v10 «Бордовая лампа» -->
 <style>
 html,body{margin:0;padding:0;height:100%;background:#000;overflow:hidden;font-family:'Courier New',ui-monospace,monospace;color:#cfc07a;user-select:none;-webkit-user-select:none}
 #gl{position:fixed;inset:0;width:100%;height:100%;display:block;background:#000}
@@ -1698,8 +1698,8 @@ function genChunk(cx,cz){
     emitBox(arr,wx+0.02,0,dz-0.75,wx+0.14,DOORH,dz+0.75,MAT_DOOR,0,1);
     const sg=d.kind==='down'?MAT_SG_D:(d.kind==='deep'?MAT_SG_DD:MAT_SG_UP);
     emitQuad(arr,'x+',wx+0.15,2.62,dz,0.02,0.34,0.5,sg,0);
-    if(d.kind==='back')lights.push({x:wx+0.85,y:2.5,z:dz,r:6,seed:0.99,faulty:false,grn:true});
-    else lights.push({x:wx+0.85,y:2.5,z:dz,r:d.kind==='deep'?7:6,seed:0.99,faulty:false,red:true});
+    // v10: бордовая лампа над дверью — приглушённый тёмно-красный свет для мрачной атмосферы
+    lights.push({x:wx+0.85,y:2.72,z:dz,r:9,seed:0.99,faulty:false,bord:true});
     d.pos=[wx+0.35,1.2,dz];
     cols.push([wx-0.30,dz-0.80,wx+0.14,dz+0.80]);
   }
@@ -1726,11 +1726,18 @@ function uploadChunk(cx,cz,data){
   }
   chunks.set(chunkKey(cx,cz),{vao,count:data.arr.length/10,wvao,wcount,lights:data.lights,cols:data.cols,furn:data.furn||[],cx,cz});
 }
-function ensureChunks(){
+function ensureChunks(forceAll){ // v10: бюджет кадра — раньше окно 5×5 строилось за один кадр (фриз на подходе к дверям)
   const pcx=Math.floor(P.x/CHW), pcz=Math.floor(P.z/CHW);
+  const pend=[];
   for(let dx=-2;dx<=2;dx++)for(let dz=-2;dz<=2;dz++){
-    const cx=pcx+dx,cz=pcz+dz,k=chunkKey(cx,cz);
-    if(!chunks.has(k))uploadChunk(cx,cz,genChunk(cx,cz));
+    const cx=pcx+dx,cz=pcz+dz;
+    if(!chunks.has(chunkKey(cx,cz)))pend.push({cx,cz,d:dx*dx+dz*dz});
+  }
+  pend.sort((a,b)=>a.d-b.d); // свой чанк — первым: под ногами геометрия всегда успевает
+  const t0=performance.now();
+  for(const p of pend){
+    uploadChunk(p.cx,p.cz,genChunk(p.cx,p.cz));
+    if(!forceAll&&performance.now()-t0>10)break; // не дольше ~10 мс за кадр, остальное — в следующие
   }
   for(const k of chunks.keys()){
     const[cx,cz]=k.split(',').map(Number);
@@ -1756,25 +1763,14 @@ function collectLights(out){ // fill light uniform arrays (max 16)
     }
   }
   list.sort((a,b)=>a.d-b.d);
-  // v7 «Маяк»: ближайшая дверь светится сквозь туман — пульсирующий холодный свет.
-  // Маяк ставим в СЛОТ 0: 16-й слот не рендерится на части драйверов (SwiftShader),
-  // а маяк важнее любой лампы.
-  let bc=null,bd=1e9;
-  for(const d of DOORS){const dd=Math.hypot(d.pos[0]-P.x,d.pos[2]-P.z);if(dd<bd){bd=dd;bc=d}}
-  if(bc&&bd<30)list.unshift({L:{x:bc.pos[0],y:2.0,z:bc.pos[2],r:14,beacon:true},d:-1});
+  // v10: яркий голубой маяк убран — двери обозначает их собственная бордовая лампа (см. genChunk)
   const n=Math.min(16,list.length);
   for(let i=0;i<n;i++){const L=list[i].L;
     out.pos[i*4]=L.x;out.pos[i*4+1]=L.y;out.pos[i*4+2]=L.z;out.pos[i*4+3]=L.r;
     const pal=palette();
-    if(L.beacon){
-      const pu=0.8+0.2*Math.sin(G.t*2.6); // медленный «дыхательный» пульс
-      out.col[i*4]=0.22;out.col[i*4+1]=0.82;out.col[i*4+2]=1.0;
-      out.col[i*4+3]=8*pu*DIR.lightMul;
-      continue;
-    }
     const flick=lightFlicker(L);
-    const r=L.red?1.0:(L.grn?0.30:pal.lc[0]),g=L.red?0.18:(L.grn?1.0:pal.lc[1]),b=L.red?0.12:(L.grn?0.40:pal.lc[2]);
-    const inten=(L.red?2.0:(L.grn?1.5:1.7))*flick*DIR.lightMul;
+    const r=L.bord?0.55:pal.lc[0],g=L.bord?0.09:pal.lc[1],b=L.bord?0.13:pal.lc[2];
+    const inten=(L.bord?1.5:1.7)*flick*DIR.lightMul;
     out.col[i*4]=r;out.col[i*4+1]=g;out.col[i*4+2]=b;out.col[i*4+3]=inten;
   }
   return n}
@@ -1890,7 +1886,7 @@ void main(){
   }
   float fg=1.0-exp(-uFogDen*uFogDen*fd*fd);
   float lum=max(max(col.r,col.g),col.b);
-  fg*=1.0-0.5*smoothstep(0.7,1.8,lum); // v7 «Маяк»: яркое пробивает туман, как в жизни
+  fg*=1.0-0.5*smoothstep(0.7,1.8,lum); // яркое пробивает туман, как в жизни
   col=mix(col,uFogCol,fg);
   o=vec4(col,1.0);
 }`;
@@ -1970,7 +1966,7 @@ void main(){
   float fd=length(vP-uCam);
   float fg=1.0-exp(-uFogDen*uFogDen*fd*fd);
   float lum=max(max(col.r,col.g),col.b);
-  fg*=1.0-0.5*smoothstep(0.7,1.8,lum); // v7 «Маяк»: яркое пробивает туман, как в жизни
+  fg*=1.0-0.5*smoothstep(0.7,1.8,lum); // яркое пробивает туман, как в жизни
   col=mix(col,uFogCol,fg);
   o=vec4(col,0.62+0.12*shine);
 }`;
@@ -2388,6 +2384,7 @@ function initAudio(){
   const lfo=AC.createOscillator();lfo.frequency.value=0.11;
   const lg=AC.createGain();lg.gain.value=0.006;
   lfo.connect(lg);lg.connect(hg.gain);lfo.start();
+  initReverb(); // v10: реверб задуман в v8.5, но вызов потерялся — REV оставался null и makeSrc падал
   loadSfxSamples();
 }
 // ---- v8.5: реальные сэмплы (CC0, freesound.org) поверх синтеза ----
@@ -2439,7 +2436,7 @@ function makeSrc(x,y,z,gain,ref){
   const p=AC.createStereoPanner?AC.createStereoPanner():null;
   const wet=AC.createGain();wet.gain.value=0.25; // v8.5: посыл в реверб
   if(p){mlp.connect(p);p.connect(MASTER)}else mlp.connect(MASTER);
-  mlp.connect(wet);wet.connect(REV);
+    mlp.connect(wet);if(REV)wet.connect(REV); // v10: без реверба не роняем весь позиционный звук
   const s={g,p,mlp,wet,x,y,z,gain,ref:ref||1.2,dead:false};
   s.one=AC.createGain();s.one.gain.value=1;s.one.connect(s.g); // шина одноразовых звуков
   SRC.push(s);return s}
@@ -2730,20 +2727,23 @@ function sfxShift(){ // faint presence shift when a glimpse vanishes
   src.connect(bp);bp.connect(g);g.connect(MASTER);src.start(t);src.stop(t+0.3);
 }
 let exitDrone=null;
+let droneRetryAt=0; // v10: при сбое ретраим раз в 2 с, а не каждый кадр (иначе поток узлов аудиографа съедает ФПС у двери)
 function updExitDrone(){
   if(!AC)return;
   const near=nearestDoor(P.x,P.z);
   const d=near?near.dist:1e9;
-  if(d<16&&!exitDrone){
-    const D=near.d,f=D.kind==='deep'?34:(D.kind==='back'?63:46);
-    exitDrone=makeSrc(D.pos[0],1.2,D.pos[2],1.0,3.0);
-    const o=AC.createOscillator();o.type='sine';o.frequency.value=f;
-    const o2=AC.createOscillator();o2.type='sine';o2.frequency.value=f*2.02;
-    const g=AC.createGain();g.gain.value=0.16;
-    o.connect(g);o2.connect(g);g.connect(exitDrone.g);o.start();o2.start();
-    exitDrone.nodes=[o,o2];
+  if(d<16&&!exitDrone&&G.t>=droneRetryAt){
+    try{
+      const D=near.d,f=D.kind==='deep'?34:(D.kind==='back'?63:46);
+      exitDrone=makeSrc(D.pos[0],1.2,D.pos[2],1.0,3.0);
+      const o=AC.createOscillator();o.type='sine';o.frequency.value=f;
+      const o2=AC.createOscillator();o2.type='sine';o2.frequency.value=f*2.02;
+      const g=AC.createGain();g.gain.value=0.16;
+      o.connect(g);o2.connect(g);g.connect(exitDrone.g);o.start();o2.start();
+      exitDrone.nodes=[o,o2];
+    }catch(e){droneRetryAt=G.t+2}
   }
-  if(exitDrone&&d>=18){exitDrone.nodes.forEach(n=>{try{n.stop()}catch(e){}});killSrc(exitDrone,1.0);exitDrone=null}
+  if(exitDrone&&d>=18){(exitDrone.nodes||[]).forEach(n=>{try{n.stop()}catch(e){}});killSrc(exitDrone,1.0);exitDrone=null}
 }
 function silenceCut(dur){
   if(!AC)return;const t=AC.currentTime,g=MASTER.gain;
@@ -3380,7 +3380,7 @@ function resetWorld(){
   for(const ch of chunks.values()){gl.deleteVertexArray(ch.vao);if(ch.wvao)gl.deleteVertexArray(ch.wvao)}
   chunks.clear();
   pickDoors();
-  ensureChunks();
+  ensureChunks(true); // v10: полный прогон — при спуске подгрузка скрыта фейдом
 }
 function descend(target){
   if(G.transition)return;G.transition=true;
