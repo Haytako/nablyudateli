@@ -1908,7 +1908,7 @@ void main(){
   col=mix(col,uFogCol,fg);
   o=vec4(col,0.62+0.12*shine);
 }`;
-let progCH,progSI,progPO,progWT,texAtlas,texSils,fbo,fbTex,fbDepth,quadVAO,silVAO,postVAO;
+let progCH,progSI,progPO,progWT,texAtlas,texSils,fbo,fbTex,fbDepth,quadVAO,silVAO,postVAO,fboMS,rbC,rbD,useMSAA=false;
 let LW=0,LH=0,renderScale=1;
 const lightU={pos:new Float32Array(64),col:new Float32Array(64)};
 const uDarkArr=new Float32Array(16);
@@ -1965,6 +1965,17 @@ function resizeGL(){
   fbDepth=gl.createRenderbuffer();gl.bindRenderbuffer(gl.RENDERBUFFER,fbDepth);
   gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT16,LW,LH);
   gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,fbDepth);
+  // v9.7: MSAA 4x — сглаживание тонких структур (панели ламп с ребра, стыки чанков)
+  if(fboMS){gl.deleteFramebuffer(fboMS);gl.deleteRenderbuffer(rbC);gl.deleteRenderbuffer(rbD)}
+  useMSAA=false;
+  fboMS=gl.createFramebuffer();gl.bindFramebuffer(gl.FRAMEBUFFER,fboMS);
+  rbC=gl.createRenderbuffer();gl.bindRenderbuffer(gl.RENDERBUFFER,rbC);
+  gl.renderbufferStorageMultisample(gl.RENDERBUFFER,4,gl.RGBA8,LW,LH);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.RENDERBUFFER,rbC);
+  rbD=gl.createRenderbuffer();gl.bindRenderbuffer(gl.RENDERBUFFER,rbD);
+  gl.renderbufferStorageMultisample(gl.RENDERBUFFER,4,gl.DEPTH_COMPONENT24,LW,LH);
+  gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,rbD);
+  useMSAA=gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE;
   gl.bindFramebuffer(gl.FRAMEBUFFER,null);
 }
 const MProj=new Float32Array(16),MView=new Float32Array(16),MVP=new Float32Array(16);
@@ -1973,7 +1984,7 @@ function renderScene(){
   m4persp(MProj,1.16,asp,0.05,60);
   m4view(MView,P.x,P.y,P.z,P.yaw,P.pitch);
   m4mul(MVP,MProj,MView);
-  gl.bindFramebuffer(gl.FRAMEBUFFER,fbo);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,useMSAA?fboMS:fbo);
   gl.viewport(0,0,LW,LH);
   gl.clearColor(palette().fog[0],palette().fog[1],palette().fog[2],1);
   gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
@@ -2057,6 +2068,11 @@ function renderScene(){
     gl.disable(gl.BLEND);
   }
   // post
+  if(useMSAA){ // развёртка MSAA в текстуру пост-обработки
+    gl.bindFramebuffer(gl.READ_FRAMEBUFFER,fboMS);
+    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER,fbo);
+    gl.blitFramebuffer(0,0,LW,LH,0,0,LW,LH,gl.COLOR_BUFFER_BIT,gl.NEAREST);
+  }
   gl.bindFramebuffer(gl.FRAMEBUFFER,null);
   gl.viewport(0,0,LW,LH);
   gl.useProgram(progPO.p);
