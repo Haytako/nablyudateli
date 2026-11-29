@@ -3117,6 +3117,15 @@ function voicesTriggers(dt){
   if(VTR.idleT>25){VTR.idleT=0;
     vSay(VDB.cfg.idles,170+(Math.random()*20-10),1.3,0.38,'voice-idle');return}
 }
+/* v8.6: ambient chatter must FIT the floor — observers don't comment on water
+   on dry floors, on light while the flashlight is off, on doors nobody has seen.
+   Water exists only on depth 3 (poolDeep). Groups: 11 = двери, 12 = свет, 13 = вода. */
+function dlgFits(si){
+  if(si===13)return G.depth===3&&!!palette().water;
+  if(si===12)return !!G.flashOn;
+  if(si===11){const nd=nearestDoor(P.x,P.z,d=>d.kind!=='back');return !!nd&&nd.dist<10}
+  return true;
+}
 EV.voices={start(e){
   if(!VDB.ready||!AC){DIR.ev=null;DIR.calm=8;return}
   const ear=Math.random()<0.28;
@@ -3127,7 +3136,9 @@ EV.voices={start(e){
   }else{
     let seq;
     if(G.t<140&&!VDB.doneFirst){VDB.doneFirst=true;seq=VDB.cfg.first}
-    else{let si;do{si=Math.random()*VDB.cfg.dialogs.length|0}while(si===VDB.lastSeq);
+    else{let si,n=0;
+      do{si=Math.random()*VDB.cfg.dialogs.length|0;n++}
+      while(n<40&&(si===VDB.lastSeq||!dlgFits(si)));
       VDB.lastSeq=si;seq=VDB.cfg.dialogs[si]}
     let t0=AC.currentTime+0.4,lastAz=0,lastDist=4;
     for(const id of seq){
@@ -3274,7 +3285,7 @@ function updPlayer(dt){
       if(!lt||Math.hypot(P.x-lt[0],P.z-lt[1])>0.4){
         G.mapTrail.push([+P.x.toFixed(1),+P.z.toFixed(1)]);
         if(G.mapTrail.length>500)G.mapTrail.shift();
-        if(G.mapTrail.length%12===0){try{localStorage.setItem('nb_trail_d'+G.depth,JSON.stringify(G.mapTrail))}catch(e){}}
+        if(G.mapTrail.length%12===0){try{localStorage.setItem('nb_trail_'+(G.runId||'r')+'_d'+G.depth,JSON.stringify(G.mapTrail))}catch(e){}}
       }
     }
   }
@@ -3295,7 +3306,7 @@ function loadTrailFor(){
   if(mapTrailLoadedFor===G.depth)return;
   mapTrailLoadedFor=G.depth;
   if(!G.mapTrail||!G.mapTrail.length){
-    try{const s=localStorage.getItem('nb_trail_d'+G.depth);if(s)G.mapTrail=JSON.parse(s)}catch(e){}
+    try{const s=localStorage.getItem('nb_trail_'+(G.runId||'r')+'_d'+G.depth);if(s)G.mapTrail=JSON.parse(s)}catch(e){}
   }
 }
 function drawMap(){
@@ -3458,6 +3469,12 @@ document.getElementById('enter').addEventListener('click',()=>{
   introEl.style.display='none';
   fadeEl.style.opacity='0';
   hudEl.style.display='block';
+  // v8.6: trail lines belong to THIS run — loading old-run localStorage lines at
+  // start looked like someone had "flown around the level" on the map. Sweep all
+  // nb_trail_* keys, mint a fresh run id, start with a clean map.
+  try{const kill=[];for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k&&k.indexOf('nb_trail_')===0)kill.push(k)}for(const k of kill)localStorage.removeItem(k)}catch(e){}
+  G.runId=Date.now().toString(36);
+  G.mapTrail=[];mapTrailLoadedFor=null;
   G.started=true;
   G.mapOpen=true;document.getElementById('mapc').style.display='block'; // v8.9: карта открыта сразу
   const iv=setInterval(()=>{G.fade+=0.05;if(G.fade>=1){G.fade=1;clearInterval(iv)}},40);
